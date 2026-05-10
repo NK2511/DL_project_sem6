@@ -16,6 +16,7 @@ from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR, ReduceLROnPlateau, StepLR
 from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
 
 from .losses import OccupancyLoss
 
@@ -65,6 +66,9 @@ class Trainer:
         self.epochs_no_improve = 0
         self.global_step = 0
 
+        # Mixed Precision
+        self.scaler = torch.cuda.amp.GradScaler(enabled=(device.type == "cuda"))
+
     # ------------------------------------------------------------------
     def _build_scheduler(self, tr: dict):
         sched_type = tr.get("lr_scheduler", "cosine")
@@ -82,17 +86,22 @@ class Trainer:
         running = {"loss": 0, "bce": 0, "focal": 0, "ssim": 0}
         log_every = self.cfg["logging"].get("log_every_n_steps", 10)
 
-        for step, (inputs, targets) in enumerate(loader):
+        pbar = tqdm(enumerate(loader), total=len(loader), desc="  Train", leave=False)
+        for step, (inputs, targets) in pbar:
             inputs  = inputs.to(self.device)    # [B, T_in, 1, H, W]
             targets = targets.to(self.device)   # [B, T_out, 1, H, W]
 
             self.optimizer.zero_grad(set_to_none=True)
-            logits = self.model(inputs)          # [B, T_out, 1, H, W]
-            loss, parts = self.criterion(logits, targets)
+            
+            with torch.cuda.amp.autocast(enabled=(self.device.type == "cuda")):
+                logits = self.model(inputs)
+                loss, parts = self.criterion(logits, targets)
 
-            loss.backward()
+            self.scaler.scale(loss).backward()
+            self.scaler.unscale_(self.optimizer)
             nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip)
-            self.optimizer.step()
+            self.scaler.step(self.optimizer)
+            self.scaler.update()
 
             for k, v in parts.items():
                 running[k] += v
@@ -101,6 +110,8 @@ class Trainer:
 
             if self.writer and self.global_step % log_every == 0:
                 self.writer.add_scalar("train/loss_step", loss.item(), self.global_step)
+            
+            pbar.set_postfix({"loss": f"{loss.item():.4f}"})
 
         n = len(loader)
         return {k: v / n for k, v in running.items()}
@@ -111,11 +122,13 @@ class Trainer:
         self.model.eval()
         running = {"loss": 0, "bce": 0, "focal": 0, "ssim": 0}
 
-        for inputs, targets in loader:
+        pbar = tqdm(loader, desc="  Val", leave=False)
+        for inputs, targets in pbar:
             inputs  = inputs.to(self.device)
             targets = targets.to(self.device)
-            logits  = self.model(inputs)
-            loss, parts = self.criterion(logits, targets)
+            with torch.cuda.amp.autocast(enabled=(self.device.type == "cuda")):
+                logits  = self.model(inputs)
+                loss, parts = self.criterion(logits, targets)
 
             for k, v in parts.items():
                 running[k] += v
@@ -149,7 +162,9 @@ class Trainer:
 
     # ------------------------------------------------------------------
     def fit(self, train_loader: DataLoader, val_loader: DataLoader) -> None:
-        print(f"Training for {self.epochs} epochs on {self.device}")
+        print(f"\n🚀 Starting training for {self.epochs} epochs on {self.device}")
+        print(f"   Train batches: {len(train_loader)}")
+        print(f"   Val batches:   {len(val_loader)}\n")
         t0 = time.time()
 
         for epoch in range(1, self.epochs + 1):
