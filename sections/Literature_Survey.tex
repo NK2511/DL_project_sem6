@@ -1,0 +1,9 @@
+The field of dynamic path planning has seen a steady evolution from basic reactive approaches to sophisticated predictive deep learning models. 
+
+\textbf{Classical Reactive Methods:} Early approaches relied heavily on methods such as the Artificial Potential Field (APF) and Dynamic Window Approach (DWA). While computationally lightweight, these methods are notorious for falling into local minima and failing to account for the long-term trajectories of moving obstacles.
+
+\textbf{Reinforcement Learning (RL):} Recently, Deep Reinforcement Learning (DRL) has been widely applied to navigation. Agents learn policies through reward maximization in simulated environments. However, RL methods often suffer from sample inefficiency, unstable training dynamics, and poor interpretability, which makes them challenging to deploy in safety-critical applications.
+
+\textbf{Spatio-Temporal Forecasting:} Originating from video prediction tasks, ConvLSTM models have been adapted for weather forecasting, traffic prediction, and autonomous driving. ConvLSTMs inherently preserve the 2D spatial relationships of data while tracking temporal changes across sequences, avoiding the spatial degradation seen in flattened standard LSTMs.
+
+\textbf{Uncertainty Estimation:} In deep learning, estimating predictive confidence is crucial. Monte Carlo (MC) Dropout provides a mathematically grounded way to approximate Bayesian inference, allowing models to express uncertainty in highly stochastic or out-of-distribution scenarios. This variance can be directly interpreted as risk during the path planning phase.

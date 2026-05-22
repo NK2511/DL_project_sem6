@@ -99,8 +99,10 @@ class ConvLSTMCell(nn.Module):
         g = torch.tanh(   gates[:, 2*hc : 3*hc])
         o = torch.sigmoid(gates[:, 3*hc : 4*hc])
 
+        ##########
         c_new = f * c + i * g
         h_new = o * torch.tanh(c_new)
+        ##########
 
         return h_new, c_new
 

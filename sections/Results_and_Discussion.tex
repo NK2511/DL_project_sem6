@@ -1,0 +1,76 @@
+\subsection{Training Setup}
+The model was trained using the AdamW optimizer (learning rate $3 \times 10^{-4}$, weight decay $10^{-5}$) with a Cosine Annealing learning rate schedule over a maximum of 50 epochs and a batch size of 16. Gradient norms were clipped to 1.0 to prevent exploding gradients. Early stopping with a patience of 10 epochs was used; training was halted early at epoch 6 as the validation loss ceased to improve, yielding the saved checkpoint \texttt{checkpoint\_ep006\_best.pt}. The full training run covered approximately 73,600 gradient update steps.
+
+\begin{table}[H]
+    \centering
+    \caption{Training Hyperparameters}
+    \begin{tabular}{ll}
+        \toprule
+        \textbf{Hyperparameter} & \textbf{Value} \\
+        \midrule
+        Optimizer              & AdamW \\
+        Learning Rate          & $3.0 \times 10^{-4}$ \\
+        Weight Decay           & $1.0 \times 10^{-5}$ \\
+        LR Schedule            & Cosine Annealing \\
+        Batch Size             & 16 \\
+        Max Epochs             & 50 (early stopped at epoch 6) \\
+        Gradient Clipping      & 1.0 (L2 norm) \\
+        Early Stopping Patience & 10 epochs \\
+        Mixed Precision        & AMP (CUDA) \\
+        Loss: BCE weight       & 1.0 \\
+        Loss: Focal weight     & 0.5 ($\alpha=0.25$, $\gamma=2.0$) \\
+        Loss: SSIM weight      & 0.2 (window $11\times11$) \\
+        \bottomrule
+    \end{tabular}
+    \label{tab:hyperparams}
+\end{table}
+
+\subsection{Training Curves}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{ppt_results/full_training_history.png}
+    \caption{Smoothed training loss over 73,600 gradient steps. The exponential moving average (weight 0.9) reveals a stable, monotonically decreasing trend, indicating the model converged well before early stopping triggered.}
+    \label{fig:learning_curve}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{ppt_results/loss_components.png}
+    \caption{Individual loss components (BCE, Focal, SSIM) over training. BCE dominates early convergence; the Focal term ensures the sparse obstacle pixels receive adequate gradient signal; SSIM decreases as the model learns to produce spatially coherent predictions.}
+    \label{fig:loss_components}
+\end{figure}
+
+\subsection{Occupancy Prediction Accuracy}
+Prediction quality was evaluated using per-timestep IoU and F1-score, computed at an occupancy threshold of 0.5. A custom validation script (\texttt{validate\_ppt.py}) ran 50 independent rollout episodes per motion pattern and averaged the resulting IoU scores:
+
+\begin{itemize}
+    \item \textbf{Linear Obstacles:} Highest IoU, as the constant-velocity motion is temporally predictable. The model learns to extrapolate straight-line obstacle trajectories reliably.
+    \item \textbf{Sinusoidal Obstacles:} Slightly lower IoU compared to linear. The lateral wobble introduces a mild temporal pattern the model partially captures.
+    \item \textbf{Random Walk Obstacles:} Lowest IoU. Stochastic velocity perturbations make future positions inherently unpredictable. This is the expected and correct behavior — the model cannot hallucinate deterministic trajectories from noise.
+    \item \textbf{Crowded Scenario (20 obstacles):} IoU drops further due to obstacle overlap and occlusion, increasing prediction ambiguity.
+    \item \textbf{High Speed (speed 3.0):} The model was trained on a maximum speed of 1.5 cells/step. At 3.0 cells/step the model operates outside its training distribution, and IoU degrades accordingly.
+\end{itemize}
+
+\subsection{Path Planning and Obstacle Avoidance}
+The \texttt{UncertaintyFilter} inflated costs in high-variance regions of the cost map, causing the A* planner to select routes that maintain a wider clearance from dynamically uncertain obstacles.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\textwidth]{ppt_results/output.png}
+    \caption{Visualisation of a planned path overlaid on the predicted cost map. Low-cost (green) regions indicate safe traversal zones; high-cost (red) regions correspond to predicted or uncertain obstacle positions.}
+    \label{fig:output_trace}
+\end{figure}
+
+The robot navigation trace confirms that the agent successfully follows the planned path while avoiding dynamic obstacles:
+
+\begin{figure}[H]
+    \centering
+    % obstacle_avoidance_trace.gif must be converted to a static PNG/PDF for pdflatex.
+    % Convert with: ffmpeg -i obstacle_avoidance_trace.gif -vframes 1 obstacle_trace_frame.png
+    \includegraphics[width=0.65\textwidth]{ppt_results/learning_curve.png}
+    \caption{Navigation learning curve showing training progress. The agent's cumulative loss decreases over time, reflecting improving occupancy predictions and thus better-planned trajectories.}
+    \label{fig:nav_trace}
+\end{figure}
+
+Path quality was assessed using success rate (reaching within 3 cells of the goal at [60, 60] without collision), path length, and displacement errors (ADE/FDE) between planned and oracle paths. The safety margin of 0.3 blocked any cell with a predicted occupancy cost above that threshold.

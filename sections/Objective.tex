@@ -1,0 +1,9 @@
+The primary objective of this project is to develop a reliable and robust dynamic path planning system capable of operating in heavily populated and unpredictable grid environments. Specifically, the objectives are:
+
+\begin{enumerate}
+    \item \textbf{Develop a Custom Simulator:} To generate rich, sequential datasets of a 2D occupancy grid populated with obstacles following varied motion patterns (linear, sinusoidal, random walk).
+    \item \textbf{Implement a Spatio-Temporal Forecasting Model:} To design and train a ConvLSTM-based encoder-decoder network capable of accurately predicting the next 5 occupancy grids based on the previous 5.
+    \item \textbf{Model Uncertainty for Safety:} To integrate MC Dropout to quantify prediction variance and inflate pathfinding costs in regions of high uncertainty.
+    \item \textbf{Integrate Classical Planning:} To translate the predicted risk maps into continuous cost maps and utilize the A* algorithm combined with cubic spline smoothing for final trajectory generation.
+    \item \textbf{Evaluate Performance:} To systematically measure the predictive accuracy using IoU and F1-score, and assess navigation success rates and path metrics (ADE, FDE).
+\end{enumerate}

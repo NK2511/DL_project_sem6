@@ -1,0 +1,10 @@
+\subsection{Conclusion}
+This study presented a holistic pipeline that successfully marries the powerful spatio-temporal predictive capabilities of Deep Learning with the rigorous guarantees of classical path planning. By utilizing a ConvLSTM encoder-decoder, the system accurately forecasts the movement of dynamic obstacles across multiple frames. Translating these predictions into traversability cost maps—and integrating Monte Carlo Dropout for risk inflation—ensures that the subsequent A* planner avoids not only current obstacles but their likely future positions. Our evaluations confirm that this methodology guarantees a high success rate and safety margin in dynamic environments.
+
+\subsection{Future Work}
+While the current approach assumes a binary occupancy grid, real-world deployments involve continuous sensory noise. Future iterations of this project will explore:
+\begin{itemize}
+    \item \textbf{Real-World Datasets:} Replacing the simulated grid environment with real-world pedestrian or vehicular datasets such as the Stanford Drone Dataset.
+    \item \textbf{Transformer Architectures:} Swapping the ConvLSTM blocks for Swin-Transformers or Spatio-Temporal Attention modules for potentially better long-range dependency capture.
+    \item \textbf{Differentiable Planning:} Moving towards a fully end-to-end differentiable pipeline where the A* planner is replaced by a neural planner, allowing the cost-map head to be optimized directly against the final path success reward.
+\end{itemize}

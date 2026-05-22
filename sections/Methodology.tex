@@ -1,0 +1,82 @@
+Our methodology is split into three primary phases: Data Generation, Spatio-Temporal Prediction, and Cost-Aware Path Planning.
+
+\subsection{Data Generation and Simulation}
+A custom 2D grid simulator generates all training, validation, and test data. The environment consists of a $64 \times 64$ binary occupancy grid populated with 8 dynamic obstacles of radius 2 cells. Obstacles are randomly assigned one of three motion patterns:
+\begin{itemize}
+    \item \textbf{Linear:} Constant velocity; bounces off grid boundaries.
+    \item \textbf{Sinusoidal:} Primary velocity with a sinusoidal lateral wobble: $\Delta\text{pos} = v + v_{\perp} \cdot 0.5 \sin(0.3t)$.
+    \item \textbf{Random Walk:} Velocity perturbed by uniform noise each step.
+\end{itemize}
+Each episode spans 50 timesteps. A sliding window of size 10 (5 input + 5 target frames) is applied to extract samples. This yields $5000 \times 41 = 205{,}000$ training samples, and $500 \times 41 = 20{,}500$ samples each for validation and testing. Data is stored in HDF5 format. Training samples undergo random horizontal flips, vertical flips, and $90^\circ$ rotations applied consistently across input and target frames.
+
+\subsection{Pipeline Architecture}
+The full prediction-and-planning pipeline is illustrated in Figure~\ref{fig:pipeline}. The \texttt{UncertaintyFilter} module coordinates the ConvLSTM predictor and the CostMapHead: it runs $M=10$ stochastic forward passes through the predictor (with \texttt{Dropout2d} kept active at test time), aggregates mean occupancy predictions across passes into the CostMapHead, and uses the cross-pass variance to inflate the output cost map.
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[
+        node distance=0.8cm and 1.0cm,
+        box/.style={rectangle, draw, rounded corners, text width=2.5cm,
+                    align=center, minimum height=0.85cm, font=\small, fill=blue!10},
+        arrow/.style={-{Stealth}, thick}
+    ]
+        %% Row 1: left to right
+        \node (input)   [box]                         {Input Sequence\\{[B,5,1,64,64]}};
+        \node (passes)  [box, right=1.2cm of input]   {ConvLSTM\\Predictor\\($\times$10 MC)};
+        \node (mean)    [box, right=1.2cm of passes]  {Mean Occ.\\+ Variance};
+
+        %% Row 2: right to left (snake)
+        \node (costhead)[box, below=1.0cm of mean]    {CostMap CNN\\(3-layer)};
+        \node (inflate) [box, left=1.2cm of costhead] {Variance\\Inflation\\($\leq$0.5 extra)};
+
+        %% Row 3: left to right
+        \node (astar)   [box, below=1.0cm of inflate] {A* Planner\\(8-directional)};
+        \node (spline)  [box, right=1.2cm of astar]   {Cubic Spline\\Smoother};
+
+        %% Row-1 arrows
+        \draw [arrow] (input)  -- (passes);
+        \draw [arrow] (passes) -- node[above,font=\scriptsize]{aggregate} (mean);
+
+        %% Row-1 → Row-2
+        \draw [arrow] (mean)     -- node[right,font=\scriptsize]{mean occ} (costhead);
+        \draw [arrow] (costhead) -- node[above,font=\scriptsize]{mean cost} (inflate);
+        \draw [arrow] (mean.west) -| node[pos=0.25,above,font=\scriptsize]{variance} (inflate.north);
+
+        %% Row-2 → Row-3
+        \draw [arrow] (inflate) -- node[right,font=\scriptsize]{inflated map} (astar);
+        \draw [arrow] (astar)   -- node[above,font=\scriptsize]{waypoints}    (spline);
+    \end{tikzpicture}
+    \caption{Accurate flowchart of the proposed pipeline. The \texttt{UncertaintyFilter} runs 10 stochastic forward passes through the ConvLSTM predictor, computes mean occupancy predictions fed into the CostMap CNN, and adds variance-derived inflation before A* planning.}
+    \label{fig:pipeline}
+\end{figure}
+
+\subsection{Deep Learning Model: ConvLSTM}
+The \texttt{OccupancyPredictor} consists of a 3-layer stacked ConvLSTM encoder-decoder. Standard LSTMs flatten image inputs into 1D vectors, destroying spatial structure. ConvLSTMs replace the matrix multiplications in all four LSTM gates with 2D convolutions, preserving the spatial topology of the grid. The four gate equations are:
+\begin{align}
+    \mathbf{i}_t &= \sigma(W_{xi} * X_t + W_{hi} * H_{t-1} + b_i) \quad &\text{(input gate)} \\
+    \mathbf{f}_t &= \sigma(W_{xf} * X_t + W_{hf} * H_{t-1} + b_f) \quad &\text{(forget gate)} \\
+    \mathbf{g}_t &= \tanh(W_{xg} * X_t + W_{hg} * H_{t-1} + b_g) \quad &\text{(cell gate)} \\
+    \mathbf{o}_t &= \sigma(W_{xo} * X_t + W_{ho} * H_{t-1} + b_o) \quad &\text{(output gate)}
+\end{align}
+\begin{equation}
+    C_t = f_t \odot C_{t-1} + i_t \odot g_t, \quad H_t = o_t \odot \tanh(C_t)
+\end{equation}
+where $*$ denotes 2D convolution and $\odot$ element-wise multiplication. All kernels are $3\times3$ with same-padding, preserving spatial dimensions throughout. The three layers use hidden channel widths of 32, 64, and 64 respectively. A \texttt{Dropout2d} layer (rate $p=0.1$) is applied after each ConvLSTM layer's hidden state during both encoding and decoding. Forget-gate biases are initialized to 1.0 to prevent early cell-state collapse.
+
+The encoder processes all 5 input frames sequentially, accumulating hidden and cell states. The decoder then predicts 5 future frames autoregressively: each predicted frame's sigmoid output is fed back as the next decoder input. A final $1\times1$ convolution projects the last hidden state to a single-channel logit map per prediction step.
+
+The custom loss function combines three terms to handle both class imbalance and structural accuracy:
+\begin{equation}
+    \mathcal{L}_{\text{total}} = 1.0 \cdot \mathcal{L}_{\text{BCE}} + 0.5 \cdot \mathcal{L}_{\text{Focal}} + 0.2 \cdot (1 - \text{SSIM})
+\end{equation}
+BCE provides pixel-level accuracy. Focal loss (with $\alpha=0.25$, $\gamma=2.0$) down-weights the majority of empty cells and emphasizes incorrectly predicted occupied cells. The SSIM term, computed over $11\times11$ Gaussian windows, penalises structural mismatches that BCE alone would miss.
+
+\subsection{Uncertainty Filter and Cost Inflation}
+The \texttt{UncertaintyFilter} wraps both the predictor and the \texttt{CostMapHead}. During inference, \texttt{Dropout2d} layers inside the predictor are re-enabled via \texttt{m.train()}, while the rest of the model remains in \texttt{eval} mode. Ten stochastic forward passes produce a set of occupancy predictions $\{\hat{Y}^{(m)}\}_{m=1}^{10}$. Their mean $\bar{Y}$ is fed through the \texttt{CostMapHead} CNN to obtain a base cost map. The per-cell variance $\mathbf{U}$ is then used to inflate costs:
+\begin{equation}
+    \text{CostInflated} = \text{clip}\left(\text{MeanCost} + 0.5 \cdot \frac{\mathbf{U}}{\max(\mathbf{U})},\; 0,\; 1\right)
+\end{equation}
+This prevents the planner from routing through zones where the model is uncertain, even if the mean prediction appears safe.
+
+\subsection{A* Planning and Path Smoothing}
+The inflated $64\times64$ cost map is passed to an 8-directional A* planner. Cells with cost above the safety margin of 0.3 are treated as impassable. The planner uses an Euclidean distance heuristic and weights edge costs as $\text{move\_cost} \times (1 + \text{cell\_cost})$, with diagonal moves costing $\sqrt{2}$ more than cardinal moves. The resulting discrete waypoint list is smoothed by fitting a cubic spline parameterized by cumulative arc length, producing a dense, continuous trajectory.
